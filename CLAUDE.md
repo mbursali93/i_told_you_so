@@ -2,9 +2,14 @@
 
 ## What this app is
 
-Users write a post and pick an **unlock date**. Until that date the post is **sealed**: nobody can read
-or change it, not even its author. Once the date passes the post is **unlocked**: it becomes readable,
-and it can never be edited or deleted.
+A responsive website where users follow each other, like on Twitter. Users write a post and pick an
+**unlock date**. Until that date the post is **sealed**: others see its title, description and a countdown,
+but nobody can read its content or change it, not even its author. Once the date passes the post is
+**unlocked**: its content becomes readable and can never be edited. The only exception is a short
+**correction window** right after posting.
+
+Product decisions and the plan live in `docs/phases/`, theme colors in `docs/design/themes.md`. Read the
+file for the phase you are working on. If it conflicts with this file, this file wins: tell me.
 
 **Status:** not scaffolded yet. The commands and paths below describe the intended setup. Don't assume a
 file exists: check. Once things exist, keep the Commands and Project structure sections accurate.
@@ -13,7 +18,10 @@ file exists: check. Once things exist, keep the Commands and Project structure s
 
 | Term                     | Meaning                                                                                  |
 | ------------------------ | ---------------------------------------------------------------------------------------- |
-| `post`                   | What a user writes.                                                                      |
+| `post`                   | What a user writes: a `title`, an optional `description` and the `content`.              |
+| `title`, `description`   | Not sealed: shown before the unlock to everyone who may see the post.                    |
+| `content`                | The sealed part of a post.                                                               |
+| correction window        | About 5 minutes after posting, when the author can still change or delete the post.      |
 | `unlockAt` / `unlock_at` | The instant (UTC) the post becomes readable. Never "revealDate", "openDate", "dueDate". |
 | sealed                   | `now < unlockAt`. Content is hidden.                                                     |
 | unlocked                 | `now >= unlockAt`. Content is readable and never changes again.                          |
@@ -22,12 +30,19 @@ file exists: check. Once things exist, keep the Commands and Project structure s
 
 1. While a post is sealed, its **content never leaves the database**: not to the author, not to an
    admin screen, not in any response, log, cache or error message.
-2. **No post can ever be updated**: not its content, not `unlockAt`, nothing, whether sealed or unlocked.
-3. **An unlocked post can never be deleted.** Whether an author may delete a *sealed* post is an open
-   decision (see below). Until it's decided, no delete feature exists.
+2. **After the correction window, no post can ever be updated**: not its title, description or content,
+   not `unlockAt`, nothing, whether sealed or unlocked.
+3. **After the correction window, no post can be deleted until about a day after it unlocks.** From then
+   on its author can delete it.
 4. **Time comes from the server's injected `Clock`**, never from the client. Repositories get the
    `Clock` through their constructor and accept no time argument from callers, so no caller can pass
    a later date to unseal a post.
+5. **Posts are for followers only, unless the author's profile is open.** This covers the whole post,
+   including the title, description and countdown. It is a separate check from sealing: being allowed to
+   see a post never reveals its sealed content.
+
+How the correction window works is an open decision, because the author would need to see content that
+rule 1 hides. Until it's decided, don't build it and don't make an exception to rule 1.
 
 Enforce it in every layer, not just one:
 
@@ -35,8 +50,8 @@ Enforce it in every layer, not just one:
   (`$now` from its `Clock`), so sealed content is never loaded into app memory.
 - **Types:** the repository returns `SealedPost | UnlockedPost`. `SealedPost` has **no `content`
   property at all** (not `content: null`).
-- **Database:** triggers (using Postgres `now()`) reject every `UPDATE` on `posts` and every `DELETE`
-  of an unlocked post. A `CHECK` enforces `unlock_at > created_at`. These are the last line of
+- **Database:** triggers (using Postgres `now()`) reject every `UPDATE` and `DELETE` on `posts` that
+  rules 2 and 3 don't allow. A `CHECK` enforces `unlock_at > created_at`. These are the last line of
   defense: **never change, disable or drop them without my explicit approval.**
 - **Tests:** unit, contract and integration tests prove all of the above (see Testing).
 
@@ -119,9 +134,6 @@ No slop: every line you write must have a reason to exist.
   messages (`feat:`, `fix:`, `test:`…). Never use `--no-verify`.
 - **Never read, print or edit `.env*` files** (except `.env.example`). Never put secrets in code, tests,
   logs or commit messages. Look at `.env.example` to learn which variables exist.
-- `.env.example` lists **every** environment variable the app reads, each with a placeholder value
-  (never a real secret) and a short comment. When you add, rename or remove a variable in
-  `src/lib/env.ts`, update `.env.example` in the same change, so I can check my real `.env` against it.
 - If a command fails twice for the same reason, stop and report. Don't loop through variations.
 - Don't leave long-running processes (dev server, watchers) running. Stop what you started.
 
@@ -149,14 +161,17 @@ let me decide.
 
 ## Open decisions (ask me before building anything that depends on these)
 
-- **Who can read an unlocked post?** Anyone with the link, a public feed, or only the author?
-- **What's visible while sealed?** Only the author and dates, or also a title or teaser? If there is a
-  title, is it sealed too?
+These block the core rule or the schema. Each phase file lists its own smaller questions.
+
+- **Correction window:** hold a new post for 5 minutes before publishing it, or publish it at once and
+  allow changes? Options are in `docs/phases/phase-0-decisions.md`.
+- **Exact lengths:** is the correction window 5 minutes, and the wait before deleting 24 hours?
+- **Deleted posts:** do they leave a visible "deleted by the author" marker?
 - **Unlock precision:** date only, or date and time? If date only, whose timezone defines midnight?
 - **Limits on `unlockAt`:** minimum distance in the future, and a maximum (e.g. 10 years)?
-- **Deleting a sealed post:** allowed for its author, or never?
-- **Accounts:** auth library, sign-in methods, and whether anonymous posts are allowed.
-- **Legal and moderation:** "never deletable" conflicts with removing illegal content and with
+- **Accounts:** auth library and which sign-in methods come first. Already decided: accounts and a
+  username are required.
+- **Legal and moderation:** the delete rule conflicts with removing illegal content and with
   account-erasure requests (e.g. GDPR). We need a policy for an admin removal path.
 
 ## Tech stack
@@ -175,16 +190,16 @@ Exact versions are whatever `package.json` pins. Ask before adding anything not 
 ## Commands
 
 ```
-docker compose up -d        # start local Postgres
-npm run dev                 # dev server
-npm run build               # production build
-npm run typecheck           # tsc --noEmit
-npm run lint                # eslint --max-warnings 0
-npm run format              # prettier --write
-npm test                    # unit + contract tests (Vitest), with coverage thresholds
-npm run test:integration    # integration tests against the test database
-npm run db:generate         # generate a SQL migration from schema changes
-npm run db:migrate          # apply migrations
+docker compose up -d         # start local Postgres
+npm run dev                  # dev server
+npm run build                # production build
+npm run typecheck            # tsc --noEmit
+npm run lint                 # eslint --max-warnings 0
+npm run format               # prettier --write
+npm test                     # unit + contract tests (Vitest), with coverage thresholds
+npm run test:integration     # integration tests against the test database
+npm run db:generate          # generate a SQL migration from schema changes
+npm run db:migrate           # apply migrations
 ```
 
 Scripts in `package.json` must work on Windows (PowerShell) as well as macOS and Linux: no bash-only
@@ -291,6 +306,7 @@ src/
   testing/
     fakes/                    # FixedClock, InMemoryPostRepository, …
     builders/                 # Test data builders: aPost({ unlockAt })
+docs/                         # Phase plans, product decisions and themes
 drizzle/                      # Generated SQL migrations (committed)
 tests/integration/            # Tests that need a real Postgres
 ```
@@ -317,7 +333,8 @@ tests/integration/            # Tests that need a real Postgres
 - Tailwind utility classes only. Use `cn()` for conditional classes and theme tokens
   (`bg-background`, `text-muted-foreground`) instead of hardcoded colors. No inline styles, no CSS-in-JS.
 - Accessible by default: semantic HTML, a label for every input, keyboard operable, visible focus.
-- Creating a post is irreversible: the form must say so clearly before submitting.
+- Creating a post is irreversible after the correction window: the form must say so clearly before
+  submitting, and say that the title and description are visible before the unlock.
 - Countdowns are display-only. When one reaches zero, refresh from the server (`router.refresh()`).
 - Show dates in the user's local timezone and name that timezone in the date picker.
 
@@ -342,12 +359,13 @@ tests/integration/            # Tests that need a real Postgres
 
 ### What must be covered
 
-- **Domain:** every rule, with boundaries: 1 ms before `unlockAt`, exactly at it, 1 ms after; past and
-  invalid dates; timezone edge cases.
+- **Domain:** every rule, with boundaries: 1 ms before `unlockAt`, exactly at it, 1 ms after, and the same
+  for the end of the correction window and the moment deleting becomes possible; past and invalid dates;
+  timezone edge cases.
 - **Application:** every service method, every success and failure path, using fakes.
 - **Infrastructure,** against a real Postgres, never a mocked DB: sealed posts come back without
-  content, unlocked ones with it; `UPDATE` and `DELETE` are rejected by the triggers even through
-  raw SQL.
+  content, unlocked ones with it; every `UPDATE` and `DELETE` the core rule forbids is rejected by the
+  triggers even through raw SQL; posts from followers-only profiles are never returned to non-followers.
 - **Server Actions:** invalid input and unauthenticated calls are rejected.
 - **Components:** behavior through React Testing Library, querying by role or label.
 
