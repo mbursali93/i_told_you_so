@@ -3,7 +3,7 @@
 **Decided:** all three themes stay, Night neon is the favorite, and more themes may be added later.
 The product starts as a responsive website. A phone app is later work.
 
-**Still open:** is Night neon the default for everyone, and can users switch themes themselves?
+Night neon is the default for everyone, and users can switch themes.
 
 ## Theme colors
 

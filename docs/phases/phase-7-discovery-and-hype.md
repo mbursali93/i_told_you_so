@@ -22,7 +22,7 @@ phases 2, 3 and 5.
   the server's clock, and only to people who may still see it.
 - **Something must run when a post unlocks.** Unlocking is only a time comparison, so nothing fires at that
   moment. Notifications need a scheduled job.
-- **Posts can be deleted a day after unlock**, so their hypes and saves must go with them.
+- **Posts can be deleted in their first 5 minutes**, so their hypes and saves must go with them.
 
 ## Open questions
 

@@ -10,7 +10,8 @@
 - The Drizzle post repository, which selects content only when the post is unlocked
 - A `CHECK` that `unlock_at` is after `created_at`, plus the sealed-time limits if you want them there too
 - Triggers on `posts` for changes and deletes
-- The holding table for new posts, if phase 0 picks option A
+- The edit query that loads sealed content for its author, only during the correction window
+- An author record that outlives a deleted account, so its posts can stay without changing rows in `posts`
 - The legal removal path, at least as a design the triggers allow
 
 ## Needs your approval

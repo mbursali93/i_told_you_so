@@ -3,7 +3,7 @@
 ## What this app is
 
 A responsive website where users follow each other, like on Twitter. Users write a post and pick an
-**unlock date**. Until that date the post is **sealed**: others see its title, description and a countdown,
+**unlock date** and time. Until then the post is **sealed**: others see its title, description and a countdown,
 but nobody can read its content or change it, not even its author. Once the date passes the post is
 **unlocked**: its content becomes readable and can never be edited. The only exception is a short
 **correction window** right after posting.
@@ -21,7 +21,7 @@ file exists: check. Once things exist, keep the Commands and Project structure s
 | `post`                   | What a user writes: a `title`, an optional `description` and the `content`.              |
 | `title`, `description`   | Not sealed: shown before the unlock to everyone who may see the post.                    |
 | `content`                | The sealed part of a post.                                                               |
-| correction window        | About 5 minutes after posting, when the author can still change or delete the post.      |
+| correction window        | `now < createdAt + 5 minutes`. The author can still change or delete the post.           |
 | `unlockAt` / `unlock_at` | The instant (UTC) the post becomes readable. Never "revealDate", "openDate", "dueDate". |
 | sealed                   | `now < unlockAt`. Content is hidden.                                                     |
 | unlocked                 | `now >= unlockAt`. Content is readable and never changes again.                          |
@@ -29,11 +29,11 @@ file exists: check. Once things exist, keep the Commands and Project structure s
 ## The core rule (the whole product depends on it)
 
 1. While a post is sealed, its **content never leaves the database**: not to the author, not to an
-   admin screen, not in any response, log, cache or error message.
+   admin screen, not in any response, log, cache or error message. The only exception: during the
+   correction window, its author can load it to edit the post.
 2. **After the correction window, no post can ever be updated**: not its title, description or content,
-   not `unlockAt`, nothing, whether sealed or unlocked.
-3. **After the correction window, no post can be deleted until about a day after it unlocks.** From then
-   on its author can delete it.
+   not `unlockAt`, nothing, whether sealed or unlocked. The only exception is the admin removal path.
+3. **After the correction window, no post can ever be deleted**, whether sealed or unlocked.
 4. **Time comes from the server's injected `Clock`**, never from the client. Repositories get the
    `Clock` through their constructor and accept no time argument from callers, so no caller can pass
    a later date to unseal a post.
@@ -41,13 +41,23 @@ file exists: check. Once things exist, keep the Commands and Project structure s
    including the title, description and countdown. It is a separate check from sealing: being allowed to
    see a post never reveals its sealed content.
 
-How the correction window works is an open decision, because the author would need to see content that
-rule 1 hides. Until it's decided, don't build it and don't make an exception to rule 1.
+**Correction window:** a post is published at once. For 5 minutes its author, and nobody else, can change
+its title, description, content and `unlockAt`, or delete it. The author and `createdAt` never change.
+
+- Sealed content for editing is loaded only through a separate edit query that checks the author and the
+  window in SQL. Every other read of a sealed post returns no content, even to its author.
+- `unlockAt` must be 1 day to 10 years after `createdAt`. An edit checks this again from `createdAt`, not
+  from the time of the edit, so it can never unlock a post early.
+
+**Admin removal path:** for illegal posts. It erases the title, description and content at any time, leaves
+"removed by moderation", and records who, when and why. It uses a separate database role and never shows
+sealed content to the admin.
 
 Enforce it in every layer, not just one:
 
 - **SQL:** the posts repository selects content as `CASE WHEN unlock_at <= $now THEN content END`
-  (`$now` from its `Clock`), so sealed content is never loaded into app memory.
+  (`$now` from its `Clock`), so sealed content is never loaded into app memory. The edit query is the only
+  exception.
 - **Types:** the repository returns `SealedPost | UnlockedPost`. `SealedPost` has **no `content`
   property at all** (not `content: null`).
 - **Database:** triggers (using Postgres `now()`) reject every `UPDATE` and `DELETE` on `posts` that
@@ -163,21 +173,16 @@ let me decide.
 
 These block the core rule or the schema. Each phase file lists its own smaller questions.
 
-- **Correction window:** hold a new post for 5 minutes before publishing it, or publish it at once and
-  allow changes? Options are in `docs/phases/phase-0-decisions.md`.
-- **Exact lengths:** is the correction window 5 minutes, and the wait before deleting 24 hours?
-- **Deleted posts:** do they leave a visible "deleted by the author" marker?
-- **Unlock precision:** date only, or date and time? If date only, whose timezone defines midnight?
-- **Limits on `unlockAt`:** minimum distance in the future, and a maximum (e.g. 10 years)?
-- **Accounts:** auth library and which sign-in methods come first. Already decided: accounts and a
-  username are required.
-- **Legal and moderation:** the delete rule conflicts with removing illegal content and with
-  account-erasure requests (e.g. GDPR). We need a policy for an admin removal path.
+- **Deleted accounts:** their posts stay, shown as written by a deleted user. Who can see them, now that
+  the account has no followers?
+- **Legal check before launch:** keeping a deleted user's posts may not satisfy an account-erasure request
+  (e.g. GDPR), and the admin removal path needs a policy.
 
 ## Tech stack
 
 - Next.js (App Router), React, TypeScript (strict)
 - PostgreSQL, Drizzle ORM, drizzle-kit migrations
+- Better Auth for accounts and sign-in
 - Tailwind CSS, shadcn/ui
 - Zod for validation (one schema shared by the form and the server)
 - react-hook-form for forms
@@ -360,7 +365,7 @@ tests/integration/            # Tests that need a real Postgres
 ### What must be covered
 
 - **Domain:** every rule, with boundaries: 1 ms before `unlockAt`, exactly at it, 1 ms after, and the same
-  for the end of the correction window and the moment deleting becomes possible; past and invalid dates;
+  for the end of the correction window; past and invalid dates;
   timezone edge cases.
 - **Application:** every service method, every success and failure path, using fakes.
 - **Infrastructure,** against a real Postgres, never a mocked DB: sealed posts come back without
