@@ -1,0 +1,8 @@
+import { describe, expect, it } from "vitest";
+import { cn } from "./utils";
+
+describe("cn", () => {
+  it("drops falsy classes and lets the last conflicting class win", () => {
+    expect(cn("p-2 text-sm", false, "p-4")).toBe("text-sm p-4");
+  });
+});
